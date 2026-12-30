@@ -1,4 +1,4 @@
-# LLK Media · v1.3.0
+# LLK Media · v1.4.0
 
 Windows 本地番剧管理器。用海报墙浏览本地视频，按季选集，点击后交给 PotPlayer 等本机播放器。只监听本机 `127.0.0.1:17894`，可独立使用。
 
@@ -14,10 +14,15 @@ Windows 本地番剧管理器。用海报墙浏览本地视频，按季选集，
 
 ## 版本记录
 
+- [v1.4.0](https://github.com/lolikongpoi/LLK-Media/releases/tag/v1.4.0) · 系列合集与长列表性能优化
 - [v1.3.0](https://github.com/lolikongpoi/LLK-Media/releases/tag/v1.3.0) · 匹配中心与附加内容归类
 - [v1.2.0](https://github.com/lolikongpoi/LLK-Media/releases/tag/v1.2.0) · 多源评分与个人分季评价
 - [v1.1.0](https://github.com/lolikongpoi/LLK-Media/releases/tag/v1.1.0) · Bangumi 元数据、海报与背景图
 - [v1.0.0](https://github.com/lolikongpoi/LLK-Media/releases/tag/v1.0.0) · 本地媒体库与 PotPlayer 播放
+
+### 管理系列
+
+在「系列合集」里新建合集，或在番剧详情选择「加入合集」。可以单独调整各季、电影和外传的类型及顺序。解散合集只移除关联。媒体库默认合并展示，筛选和评分排序时会展开。长列表按可视区域渲染，缩略图按需生成。
 
 ## 数据与隐私
 

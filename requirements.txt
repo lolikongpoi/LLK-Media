@@ -1,1 +1,1 @@
-# Standard library only
+Pillow==13.0.0

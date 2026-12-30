@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.request import build_opener,ProxyHandler
 from catalog import Catalog
 from metadata import Metadata
-import matching
+import matching,shelves,thumbs
 from ratings import Ratings
 from bridge import import_covers
 
@@ -73,9 +73,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.headers.get('Host')!=HOST:return self.send_error(403)
-        if self.path=='/health':return self.send({'app':'LLK Media','version':'1.3.0'})
+        if self.path=='/health':return self.send({'app':'LLK Media','version':'1.4.0'})
         if self.path=='/library':
-            return self.send(dict(ratings.attach(meta.view()),token=TOKEN))
+            with lib.lock:
+                revision=str((lib.db.total_changes,lib.scanning,len(meta.queue),meta.active,len(ratings.jobs),ratings.active,lib.errors))
+                if self.headers.get('X-LLK')==TOKEN and self.headers.get('X-Version')==str(hash(revision)):
+                    return self.send({},code=200)
+                data=dict(ratings.attach(meta.view()),token=TOKEN,rev=str(hash(revision)),shelves=shelves.read(lib.db))
+            return self.send(data)
         if re.fullmatch(r'/preview/[0-9]{1,9}',self.path):
             try:raw=matching.preview(int(self.path.split('/')[-1]))
             except Exception:raw=None
@@ -87,6 +92,12 @@ class Handler(BaseHTTPRequestHandler):
             name,kind=static[self.path]
             return self.send((ASSETS/name).read_bytes(),kind)
         path=self.path.partition('?')[0]
+        if re.fullmatch(r'/thumb/\d+(-(poster|fanart|bgm-\d+))?\.jpg',path):
+            f=HOME/'art'/path.split('/')[-1]
+            if f.is_file() and f.resolve()==f:
+                try:return self.send(thumbs.thumbnail(f,f.stat().st_mtime_ns),'image/jpeg')
+                except OSError:return self.send_error(404)
+            return self.send_error(404)
         if re.fullmatch(r'/art/\d+(-(poster|fanart|bgm-\d+))?\.jpg',path):
             file=HOME/path[1:]
             if file.is_file() and file.resolve()==file:
@@ -101,10 +112,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             length=int(self.headers.get('Content-Length','0'))
-            if not 0<length<8192:return self.send_error(400)
+            if not 0<length<65536:return self.send_error(400)
             req=json.loads(self.rfile.read(length))
             op=req['op']
             index=int(req.get('id',0))
+            if op in ('shelf','unshelf'):
+                with lib.lock,lib.db:
+                    if op=='unshelf':lib.db.execute('delete from shelves where id=?',(index,))
+                    else:index=shelves.save(lib.db,index,req.get('value'))
+                return self.send(dict(ok=True,id=index))
             if op=='lookup':
                 try:return self.send({'rows':matching.search(str(req['value']))})
                 except Exception:raise ValueError('没有找到可用资料，请核对关键词或网络')
@@ -160,6 +176,7 @@ def main():
         launch()
         return
     lib=Catalog(HOME)
+    shelves.init(lib.db)
     meta=Metadata(lib)
     ratings=Ratings(lib,meta.closed)
     if not TEST:threading.Thread(target=ratings.run,daemon=True).start()

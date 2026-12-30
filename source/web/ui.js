@@ -1,6 +1,7 @@
 'use strict';
 const $=q=>document.querySelector(q), $$=q=>[...document.querySelectorAll(q)];
 const paths={
+ shelves:'M3 6 12 2 21 6 12 10Z M3 11 12 15 21 11 M3 16 12 20 21 16',
  home:'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-8H9v8H4a1 1 0 0 1-1-1Z',
  library:'M3 3v18M8 3v18M13 4l3-1 5 17-3 1Z',
  heart:'M20 5a5.4 5.4 0 0 0-8 1 5.4 5.4 0 0 0-8-1C-2 11 7 18 12 21 17 18 26 11 20 5Z',
@@ -30,7 +31,7 @@ function btn(cls,label,fn,...kids){
  const b=el('button',cls,...kids);b.title=label;b.setAttribute('aria-label',label);b.onclick=fn;return b;
 }
 const pill=(label,fn,primary=false,symbol)=>btn('pill '+(primary?'primary':'secondary'),label,fn,symbol?icon(symbol,symbol==='play'):null,label);
-const view=$('#view'),input=$('input'),names={matching:'匹配中心',home:'首页',library:'媒体库',heart:'我的收藏',watch:'待看',seen:'已看完',history:'播放记录',settings:'设置',series:'番剧详情',search:'搜索结果'};
+const view=$('#view'),input=$('input'),names={shelves:'系列合集',shelf:'合集详情',matching:'匹配中心',home:'首页',library:'媒体库',heart:'我的收藏',watch:'待看',seen:'已看完',history:'播放记录',settings:'设置',series:'番剧详情',search:'搜索结果'};
 let db,all=[],episodes=[],page='home',slide=0,filter='全部',sort='默认排序',selected=-1,timer,loading=false,stamp='',lastPage='';
 const watched=s=>s.eps.filter(e=>e.watched).length;
 const latest=s=>Math.max(...s.eps.map(e=>e.added));
@@ -45,10 +46,11 @@ function confirmBox(title,body,yes){
  d.querySelector('.secondary').onclick=()=>d.close();d.querySelector('.primary').onclick=()=>{d.close();yes()};d.showModal();
 }
 async function update(force=false){
- const r=await fetch('/library');if(!r.ok)throw Error();
- const data=await r.json(),state=JSON.stringify(data);
- if(!force&&($('details[open]')||document.activeElement?.classList.contains('centerFilter')||stamp===state||$('dialog[open]')))return;
- db=data;stamp=state;all=db.shows;for(const s of all){s.extras=s.eps.filter(e=>!e.season);if(s.eps.some(e=>e.season))s.eps=s.eps.filter(e=>e.season);else s.extras=[]}episodes=all.flatMap(s=>s.eps.map(e=>({...e,s})));render();
+ if(!force&&db&&(performance.now()-scrollAt<450||$('dialog[open]')||$('details[open]')))return;
+ const r=await fetch('/library',{headers:!force&&db?{'X-LLK':db.token,'X-Version':db.rev}:{}});if(!r.ok)throw Error();
+ const data=await r.json(),state=data.rev;if(!state)return;
+ if(!force&&db&&(performance.now()-scrollAt<450||$('details[open]')||document.activeElement?.classList.contains('centerFilter')||stamp===state||$('dialog[open]')))return;
+ const keepY=window.scrollY;db=data;stamp=state;all=db.shows;for(const s of all){s.extras=s.eps.filter(e=>!e.season);if(s.eps.some(e=>e.season))s.eps=s.eps.filter(e=>e.season);else s.extras=[]}episodes=all.flatMap(s=>s.eps.map(e=>({...e,s})));render();if(keepY)scrollTo(0,keepY);
 }
 async function doIt(op,id=0,value=false,message=''){
  if(loading)return toast('请等待当前操作完成');
@@ -61,7 +63,7 @@ async function doIt(op,id=0,value=false,message=''){
   const ans=await r.json();if(!r.ok)return toast(ans.error||'操作未完成');
   if(op==='covers')toast('已补齐 '+ans.count+' 张海报');
   if(!ans.cancel&&message)toast(message);
-  await update(true);return true;
+  await update(true);return ans;
  }catch{toast('无法连接 LLK Media，请重新启动本地程序')}
  finally{loading=false;$('#scan')?.classList.remove('busy')}
 }
@@ -69,16 +71,16 @@ function play(e){
  if(!e?.ready)return toast('暂时无法播放，请检查文件是否完整');
  doIt('play',e.id,false,'已调用本地播放器 · '+label(e));
 }
-function image(url,title){const img=el('img');img.src=url;img.alt=title;img.loading='lazy';return img}
+function image(url,title){const img=el('img');img.decoding='async';img.loading='lazy';img.alt=title;img.src=url.replace('/art/','/thumb/');return img}
 function nav(){
  const n=$('nav');n.replaceChildren();
- for(const [key,count] of [['home'],['library',all.length],['matching',seasonsToReview().filter(r=>!r.m.id).length],['heart',all.filter(s=>s.liked).length],['watch',episodes.filter(e=>!e.watched).length],['seen',episodes.filter(e=>e.watched).length],['history']]){
+ for(const [key,count] of [['home'],['library',all.length],['shelves',db.shelves.length],['matching',seasonsToReview().filter(r=>!r.m.id).length],['heart',all.filter(s=>s.liked).length],['watch',episodes.filter(e=>!e.watched).length],['seen',episodes.filter(e=>e.watched).length],['history']]){
   if(key==='watch')n.append(el('small','','我的观看'));
-  const a=el('a',page===key?'on':'',icon(key==='matching'?'search':key),el('span','',names[key]),count!=null?el('em','',count):null);
+  const a=el('a',page===key||page==='shelf'&&key==='shelves'?'on':'',icon(key==='matching'?'search':key),el('span','',names[key]),count!=null?el('em','',count):null);
   a.href='#'+key;a.title=names[key];a.onclick=()=>{input.value='';if(location.hash===a.hash)render()};n.append(a);
  }
  $('#heading').textContent=names[page]||'首页';
- $('#back').hidden=page!=='series';
+ $('#back').hidden=!['series','shelf'].includes(page);
  $('#prefs').className=page==='settings'?'on':'';
  $('#disk').replaceChildren(el('b','','本地媒体库'),all.length+' 部 · '+episodes.length+' 集 · '+size(episodes.reduce((n,e)=>n+e.size,0)+all.flatMap(s=>s.extras).reduce((a,e)=>a+e.size,0)));
 }
@@ -157,7 +159,7 @@ function detail(s){
  if(selected===-1&&location.hash.split('/')[2])selected=Number(location.hash.split('/')[2]);
  if(!seasons.includes(selected))selected=seasons.includes(1)?1:seasons[0];
  const group=s.eps.filter(e=>e.season===selected),done=group.every(e=>e.watched);
- view.append(hero(s,true),profile(s,s.seasons[selected]),ratingBoard(s,s.seasons[selected]));
+ view.append(hero(s,true),shelfTools(s,selected),profile(s,s.seasons[selected]),ratingBoard(s,s.seasons[selected]));
  const buttons=el('div','filters',...seasons.map(n=>btn(n===selected?'active':'','第 '+n+' 季',()=>{selected=n;render()},'第 '+n+' 季')));
  const action=done?'本季恢复待看':'本季标为看完';
  buttons.append(el('div','gap'),btn('',action,()=>confirmBox(action,'将更新第 '+selected+' 季的 '+group.length+' 条本地观看标记。',()=>doIt('season',s.id,{season:selected,seen:!done})),action));
@@ -168,6 +170,140 @@ function detail(s){
   view.append(more)
  }
 }
+let stopGrid=null,scrollAt=0,grouped=localStorage.getItem('llkGroup')!=='0';
+window.addEventListener('scroll',()=>{scrollAt=performance.now()},{passive:true});
+function grid(cls,data,draw){
+ if(data.length<55)return el('div',cls,...data.map(x=>draw(x)));
+ const root=el('div',cls+' windowGrid'),pool=new Map();
+ let raf=0,cols=0,w=0,step=0,gap=0,first=-1,last=-1;
+ const redraw=()=>{
+  raf=0;if(!root.isConnected)return;
+  const rect=root.getBoundingClientRect(),width=rect.width;
+  if(!width)return;
+  const wall=cls==='wall',small=innerWidth<=650,big=innerWidth>=1700;
+  const spacing=small?(wall?9:10):16,min=wall?(big?185:158):(big?265:214);
+  const count=small?(wall?3:2):Math.max(1,Math.floor((width+spacing)/(min+spacing)));
+  if(w!==width||cols!==count){
+   w=width;cols=count;gap=spacing;
+   const cw=(w-gap*(cols-1))/cols;
+   step=Math.ceil(cw*(wall?1.5:9/16)+(wall?53:52))+(small?16:21);
+   root.style.height=(Math.ceil(data.length/cols)*step)+'px';
+   root.style.setProperty('--cols',cols);root.style.setProperty('--spacing',gap+'px');
+   for(const node of pool.values())node.remove();pool.clear();first=last=-1;
+  }
+  const start=Math.max(0,Math.floor(-rect.top/step)-3),end=Math.min(Math.ceil(data.length/cols),Math.ceil((innerHeight-rect.top)/step)+3);
+  if(start===first&&end===last)return;
+  first=start;last=end;
+  for(const [i,row] of pool)if((i<start||i>=end)&&!row.contains(document.activeElement)){row.remove();pool.delete(i)}
+  for(let i=start;i<end;i++){
+   if(pool.has(i))continue;
+   const row=el('div','windowRow',...data.slice(i*cols,(i+1)*cols).map(x=>draw(x)));
+   row.style.top=(step*i)+'px';pool.set(i,row);
+   root.insertBefore(row,pool.get(i+1)||[...pool].filter(([j])=>j>i).sort((a,b)=>a[0]-b[0])[0]?.[1]||null)
+  }
+ };
+ const queue=()=>{if(!raf)raf=requestAnimationFrame(redraw)};
+ const resize=new ResizeObserver(queue);resize.observe(root);
+ window.addEventListener('scroll',queue,{passive:true});window.addEventListener('resize',queue);
+ stopGrid=()=>{resize.disconnect();cancelAnimationFrame(raf);window.removeEventListener('scroll',queue);window.removeEventListener('resize',queue)};
+ root.paint=redraw;queue();return root
+}
+function members(g){
+ return g.items.map(([id,n,kind])=>{
+  const s=all.find(x=>x.id===id),m=s?.seasons[n];if(!m)return null;
+  return {s,n,kind,m,title:m.name||s.title,art:m.poster||s.poster,eps:s.eps.filter(e=>e.season===n)}
+ }).filter(Boolean)
+}
+function shelfCover(g){
+ const items=members(g),cover=el('div','poster stack');
+ const images=items.filter(x=>x.art).slice(0,3);
+ if(images.length)images.forEach((x,i)=>{const pic=image(x.art,x.title);pic.style.zIndex=3-i;cover.append(pic)});
+ else cover.append(el('div','initial',g.name.slice(0,2)));
+ cover.append(el('span','shelfTag','合集 · '+items.length));
+ return btn('tile',g.name,()=>route('shelf/'+g.id),cover,el('span','title',g.name),el('span','sub',items.reduce((a,x)=>a+x.eps.length,0)+' 集 · '+[...new Set(items.map(x=>x.kind))].join(' / ')))
+}
+function shelvesPage(){
+ view.append(section('全部合集 · '+db.shelves.length,pill('新建合集',()=>editShelf(),true)));
+ view.append(db.shelves.length?grid('wall',db.shelves,shelfCover):el('div','note','新建合集，将各季、剧场版与外传放在一起。'))
+}
+function shelfDetail(g){
+ if(!g)return view.append(el('div','note','找不到该合集'));
+ const items=members(g);
+ const head=el('section','collectionHead',el('div','eyebrow','系列合集  /  '+items.length+' 项'),el('h1','',g.name),
+ el('p','',items.reduce((a,x)=>a+x.eps.length,0)+' 集 · 已看 '+items.reduce((a,x)=>a+watched(x),0)+' 集'),
+ el('div','actions',pill('编辑合集',()=>editShelf(g),true),pill('所有合集',()=>route('shelves'))));
+ if(items[0]?.s.fanart)head.style.setProperty('--back','url("'+items[0].s.fanart+'")');
+ view.append(head);
+ const list=el('div','shelfList');
+ items.forEach(({s,m,n,title,art,eps,kind},i)=>{
+  const text=el('div','shelfText',el('small','',String(i+1).padStart(2,'0')+'   /   '+kind+'   ·   '+(m.date?.slice(0,4)||'年份未知')),
+  el('h3','',title),el('p','',watched({eps})+' / '+eps.length+' 集已看'+(m.personal?' · 我评 '+m.personal.total:'')+(m.score&&!db.ratingSync.hide?' · ★ '+m.score.toFixed(1):'')),
+  el('small','',s.localTitle));
+  const card=btn('shelfItem',title,()=>route('series/'+s.id+'/'+n),art?image(art,title):null,text,el('b','','›'));
+  list.append(card)
+ });
+ view.append(list);if(!items.length)view.append(el('div','note','成员暂不在库中，可通过编辑合集调整。'))
+}
+function shelfTools(s,n){
+ const within=db.shelves.filter(g=>g.items.some(x=>x[0]===s.id&&x[1]===n));
+ const row=el('section','shelfTools',...within.map(g=>pill('合集 · '+g.name,()=>route('shelf/'+g.id))));
+ row.append(pill('＋ 加入合集',()=>{
+  const d=panel('加入合集'),newItem=[s.id,n,'正篇'];
+  d.append(el('p','',s.seasons[n].name||s.title),pill('新建合集',()=>{d.close();editShelf(null,newItem)},true));
+  for(const g of db.shelves)if(!within.includes(g))d.append(btn('candidate',g.name,()=>{d.close();editShelf(g,newItem)},g.name+' · '+g.items.length+' 项'))
+ }));
+ return row
+}
+function editShelf(g=null,add=null){
+ const d=panel(g?'编辑合集':'新建合集');d.classList.add('shelfEditor');
+ const name=el('input','idInput'),query=el('input','idInput'),chosen=el('section','chosen'),found=el('section','found'),msg=el('p','error');
+ name.value=g?.name||'';name.placeholder='合集名称';name.maxLength=64;query.placeholder='搜索番名、原名、目录或编号';
+ const items=(g?.items||[]).map(x=>x.slice());if(add)items.push(add);
+ const rows=seasonsToReview();
+ const key=x=>x[0]+'/'+x[1];
+ function results(){
+  const q=query.value.trim().toLowerCase();
+  found.replaceChildren();
+  for(const r of rows){
+   if(items.some(x=>key(x)===r.key)||![r.s.title,r.s.localTitle,r.m.name,r.m.original,r.m.id].join(' ').toLowerCase().includes(q))continue;
+   const label=(r.m.name||r.s.title)+' · S'+r.n+' · '+(r.m.date?.slice(0,4)||'');
+   const art=r.m.poster||r.s.poster;
+   found.append(btn('findMember',label,()=>{
+    items.push([r.s.id,r.n,/剧场版|^电影/.test(label)?'剧场版':/OVA|OAD/.test(label)?'OVA':'正篇']);paint();
+   },art?image(art,label):null,el('span','',label,el('small','',r.s.localTitle)),el('b','','＋')))
+  }
+  if(!found.childElementCount)found.append(el('p','','没有可添加的分季'))
+ }
+ function paint(){
+  chosen.replaceChildren();
+  items.forEach((x,i)=>{
+   const r=rows.find(y=>y.key===key(x)),sel=el('select');
+   for(const k of ['正篇','剧场版','外传','OVA','特别篇','其他版本','其他'])sel.add(new Option(k,k,false,k===x[2]));
+   sel.setAttribute('aria-label','分类');sel.onchange=()=>x[2]=sel.value;
+   const move=j=>{if(j>=0&&j<items.length){[items[i],items[j]]=[items[j],items[i]];paint()}};
+   const title=r?.m.name||r?.s.title||'离线条目 #'+key(x);
+   const li=el('section','chosenItem',el('span','',(i+1)+'. '+title),sel,btn('','上移',()=>move(i-1),'↑'),btn('','下移',()=>move(i+1),'↓'),btn('','移出',()=>{items.splice(i,1);paint()},'×'));
+   li.title=r?.s.localTitle||title;chosen.append(li)
+  });
+  if(!items.length)chosen.append(el('p','','请从下方添加分季，可调整类别和顺序。'));
+  results()
+ }
+ async function commit(remove=false){
+  const ok=await doIt(remove?'unshelf':'shelf',g?.id||0,{name:name.value.trim(),items},remove?'合集已解散':'合集已保存');
+  if(ok){d.close();if(remove)route('shelves');else route('shelf/'+ok.id)}
+  else msg.textContent='保存失败，请检查名称和成员后重试。'
+ }
+ const actions=el('footer','shelfTools');
+ if(g)actions.append(btn('erase','解散合集',e=>{
+  if(e.target.textContent==='确认解散')commit(true);else{e.target.textContent='确认解散';msg.textContent='仅解除合集关系，文件和评分均保留。'}
+ },'解散合集'));
+ actions.append(el('div','gap'),pill('取消',()=>d.close()),pill('保存合集',()=>{
+  if(!name.value.trim()||!items.length){msg.textContent='请输入合集名称并至少选择一个分季。';return}
+  commit()
+ },true));
+ d.append(name,chosen,query,found,msg,actions);query.oninput=results;paint();name.focus()
+}
+
 function library(){
  let entries=all.slice(),query=input.value.trim().toLowerCase();
  if(page==='heart')entries=entries.filter(s=>s.liked);
@@ -186,7 +322,25 @@ function library(){
  if(!db.ratingSync.hide&&sort==='Bangumi 评分')entries.sort((a,b)=>(b.meta.score||0)-(a.meta.score||0));
  if(sort==='名称排序')entries.sort((a,b)=>a.title.localeCompare(b.title,'zh-CN'));
  if(sort==='待看数量')entries.sort((a,b)=>b.eps.length-watched(b)-a.eps.length+watched(a));
- view.append(filters,entries.length?el('div','wall',...entries.map(poster)):el('div','note','当前筛选下没有番剧'));
+ const canGroup=page==='library'&&filter==='全部'&&sort==='默认排序';
+ if(page==='library'){
+  const toggle=btn(grouped?'active':'','合并系列',()=>{grouped=!grouped;localStorage.setItem('llkGroup',grouped?'1':'0');filter='全部';sort='默认排序';render()},grouped&&canGroup?'系列已合并':'合并系列');
+  filters.insertBefore(toggle,select);
+ }
+ if(grouped&&canGroup){
+  const seen=new Set(),output=[];
+  for(const s of entries){
+   const matched=db.shelves.filter(g=>g.items.some(x=>x[0]===s.id));
+   for(const g of matched)if(!seen.has(g.id)){seen.add(g.id);output.push({shelf:g})}
+   if(!matched.length||Object.keys(s.seasons).some(n=>!matched.some(g=>g.items.some(x=>x[0]===s.id&&x[1]===+n))))output.push(s)
+  }
+  entries=output
+ }
+ if(query){
+  const groups=db.shelves.filter(g=>g.name.toLowerCase().includes(query));
+  entries=[...groups.map(shelf=>({shelf})),...entries]
+ }
+ view.append(filters,entries.length?grid('wall',entries,x=>x.shelf?shelfCover(x.shelf):poster(x)):el('div','note','当前筛选下没有番剧'));
 }
 function panel(title){
  const d=el('dialog','panel'),close=btn('round','关闭',()=>d.close(),'✕');
@@ -443,23 +597,24 @@ function settings(){
  for(const f of db.roots)folders.append(el('div','row',el('span','',f.path),pill('移除',()=>confirmBox('移除这个目录？','将清除该目录在 LLK Media 内的索引及观看标记。磁盘上的视频保持不变。',()=>doIt('remove',f.id)))));
  folders.append(el('div','actions',pill('添加文件夹',()=>doIt('folder'),true,'folder'),pill('立即扫描',scan,false,'scan')),el('p','',db.scanned?'上次扫描 '+stampTime(db.scanned):'等待扫描'));
  view.append(scoreSettings(),syncPanel(),folders,el('div','pref',el('h2','','海报来源'),el('p','','自动读取番剧文件夹中的 poster.jpg 和 fanart.jpg。也可从本机旧播放页按番名和季数补齐缺图，仅导入图片，不同步观看记录。'),pill('从旧播放页补齐海报',()=>doIt('covers'))),el('div','pref',el('h2','','本地播放器'),el('p','',db.player),pill('选择播放器',()=>doIt('player'))),
- el('div','pref',el('h2','','LLK Media  1.3.0'),el('p','','LLK INDUSTRY committee · 仅限本机。观看标记单独保存，播放记录表示最近打开的剧集，不记录播放秒数。关闭窗口后服务仍在后台运行。'),
+ el('div','pref',el('h2','','LLK Media  1.4.0'),el('p','','LLK INDUSTRY committee · 仅限本机。观看标记单独保存，播放记录表示最近打开的剧集，不记录播放秒数。关闭窗口后服务仍在后台运行。'),
  pill('退出服务',()=>confirmBox('退出 LLK Media？','仅停止本地媒体库，其他服务和正在播放的视频不受影响。',()=>doIt('stop')))));
 }
 function render(){if(!db)return;
  const parts=location.hash.slice(1).split('/');
  page=input.value.trim()?'search':(parts[0]||'home');
  if(lastPage!==page){filter='全部';selected=-1;lastPage=page}
- view.replaceChildren();nav();
+ if(stopGrid){stopGrid();stopGrid=null}view.replaceChildren();nav();
  for(const msg of db.errors)view.append(el('div','note',msg));
- if(page==='matching')matchCenter();else if(page==='series')detail(all.find(s=>s.id===Number(parts[1])));
+ if(page==='shelves')shelvesPage();else if(page==='shelf')shelfDetail(db.shelves.find(g=>g.id===Number(parts[1])));else if(page==='matching')matchCenter();else if(page==='series')detail(all.find(s=>s.id===Number(parts[1])));
  else if(['library','heart','search'].includes(page))library();
  else if(page==='settings')settings();
  else if(['watch','seen','history'].includes(page)){
   const data=(page==='history'?[...episodes,...all.flatMap(s=>s.extras.map(e=>({...e,s})))]:episodes).filter(e=>page==='watch'?!e.watched:page==='seen'?e.watched:e.played);
   if(page==='history')data.sort((a,b)=>b.played-a.played);
-  view.append(data.length?el('div','rail',...data.map(e=>episode(e,e.s))):el('div','note',page==='history'?'在 LLK Media 播放过的剧集会显示在这里。':'暂时没有剧集'));
+  view.append(data.length?grid('rail',data,e=>episode(e,e.s)):el('div','note',page==='history'?'在 LLK Media 播放过的剧集会显示在这里。':'暂时没有剧集'));
  }else home();
+ view.querySelector(".windowGrid")?.paint()
 }
 function scan(){doIt('scan',0,false,'媒体库已刷新')}
 $('#scan').onclick=scan;$('#scan').append(icon('scan'));$('#glass').append(icon('search'));
@@ -467,7 +622,7 @@ $('#prefs').append(icon('settings'),el('span','','设置'));$('#settings').appen
 $('#prefs').onclick=$('#settings').onclick=()=>route('settings');
 $('#back').append(icon('back'));$('#back').onclick=()=>history.length>1?history.back():route('home');
 $('.brand').onclick=()=>route('home');
-input.oninput=()=>{render();scrollTo(0,0)};
+let searchTimer;input.oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{render();scrollTo(0,0)},120)};
 window.onhashchange=()=>{input.value='';selected=-1;render();scrollTo(0,0)};
 window.onkeydown=e=>{if(e.key==='/'&&document.activeElement!==input&&!$('dialog[open]')){e.preventDefault();input.focus()}};
 setInterval(()=>{if(!document.hidden&&!loading&&$('#scan')&&(db?.sync.active||db?.sync.waiting||db?.ratingSync.active||db?.ratingSync.waiting))update().catch(()=>{})},5000);
