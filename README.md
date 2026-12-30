@@ -1,4 +1,4 @@
-# LLK Media · v1.2.0
+# LLK Media · v1.3.0
 
 Windows 本地番剧管理器。用海报墙浏览本地视频，按季选集，点击后交给 PotPlayer 等本机播放器。只监听本机 `127.0.0.1:17894`，可独立使用。
 
@@ -14,6 +14,7 @@ Windows 本地番剧管理器。用海报墙浏览本地视频，按季选集，
 
 ## 版本记录
 
+- [v1.3.0](https://github.com/lolikongpoi/LLK-Media/releases/tag/v1.3.0) · 匹配中心与附加内容归类
 - [v1.2.0](https://github.com/lolikongpoi/LLK-Media/releases/tag/v1.2.0) · 多源评分与个人分季评价
 - [v1.1.0](https://github.com/lolikongpoi/LLK-Media/releases/tag/v1.1.0) · Bangumi 元数据、海报与背景图
 - [v1.0.0](https://github.com/lolikongpoi/LLK-Media/releases/tag/v1.0.0) · 本地媒体库与 PotPlayer 播放
@@ -22,7 +23,7 @@ Windows 本地番剧管理器。用海报墙浏览本地视频，按季选集，
 
 本地索引、观看记录和图片缓存保存在程序旁的 `local/`。从源码运行时目录为 `source/local/`。升级前退出服务并备份整个数据目录。各版本共用端口，请勿同时启动。旧版本建议使用独立空目录，切勿用旧版覆盖新版数据库。
 
-默认开启联网刮削，可在设置中关闭。程序会向 Bangumi 发送检索词、条目与图片请求。多源评分会访问 AniList、MyAnimeList 和手动关联的豆瓣页面。外站缺分、网络限制或页面改版均可能影响结果。 视频、个人评分和观看记录仅在本机使用。可选的旧播放页导入从本机 17892 端口读取封面。请勿公开个人数据库、缓存和包含个人信息的截图。
+默认开启联网刮削，可在设置中关闭。程序会向 Bangumi 发送检索词、条目与图片请求。多源评分会访问 AniList、MyAnimeList 和手动关联的豆瓣页面。外站缺分、网络限制或页面改版均可能影响结果。英文和罗马音匹配也可查询 AniList。 视频、个人评分和观看记录仅在本机使用。可选的旧播放页导入从本机 17892 端口读取封面。请勿公开个人数据库、缓存和包含个人信息的截图。
 
 ## 从源码运行
 

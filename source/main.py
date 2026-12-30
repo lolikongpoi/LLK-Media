@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.request import build_opener,ProxyHandler
 from catalog import Catalog
 from metadata import Metadata
+import matching
 from ratings import Ratings
 from bridge import import_covers
 
@@ -72,9 +73,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.headers.get('Host')!=HOST:return self.send_error(403)
-        if self.path=='/health':return self.send({'app':'LLK Media','version':'1.2.0'})
+        if self.path=='/health':return self.send({'app':'LLK Media','version':'1.3.0'})
         if self.path=='/library':
             return self.send(dict(ratings.attach(meta.view()),token=TOKEN))
+        if re.fullmatch(r'/preview/[0-9]{1,9}',self.path):
+            try:raw=matching.preview(int(self.path.split('/')[-1]))
+            except Exception:raw=None
+            if not raw:return self.send_error(404)
+            return self.send(raw,'image/png' if raw.startswith(b'\x89PNG') else 'image/webp' if raw.startswith(b'RIFF') else 'image/jpeg')
         static={'/':('index.html','text/html; charset=utf-8'),'/ui.css':('ui.css','text/css'),
                 '/ui.js':('ui.js','text/javascript; charset=utf-8'),'/logo.svg':('logo.svg','image/svg+xml')}
         if self.path in static:
@@ -99,6 +105,10 @@ class Handler(BaseHTTPRequestHandler):
             req=json.loads(self.rfile.read(length))
             op=req['op']
             index=int(req.get('id',0))
+            if op=='lookup':
+                try:return self.send({'rows':matching.search(str(req['value']))})
+                except Exception:raise ValueError('没有找到可用资料，请核对关键词或网络')
+            if op=='batch':return self.send({'count':matching.batch(meta,req['value'])})
             if op in ('scores','review','unrate','hide_scores'):
                 ratings.action(op,index,req.get('value'))
             elif op=='scan':

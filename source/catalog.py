@@ -1,6 +1,7 @@
 """LLK Media: local catalog and playback. Media directories are read-only."""
 import os, re, sqlite3, subprocess, threading, time
 from pathlib import Path
+from grouping import grouped
 
 
 TYPES={'.mp4','.mkv','.avi','.webm','.m4v','.mov','.ts','.wmv','.flv','.m2ts'}
@@ -37,6 +38,7 @@ class Catalog:
         self.db=sqlite3.connect(home/'media.db',check_same_thread=False)
         self.db.row_factory=sqlite3.Row
         self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS allocations(root integer,rel text collate nocase,series integer,season integer,ep integer,primary key(root,rel));
         CREATE TABLE IF NOT EXISTS roots(id INTEGER PRIMARY KEY,path TEXT UNIQUE COLLATE NOCASE);
         CREATE TABLE IF NOT EXISTS shows(id INTEGER PRIMARY KEY,title TEXT,year TEXT,liked INTEGER DEFAULT 0,UNIQUE(title,year));
         CREATE TABLE IF NOT EXISTS episodes(
@@ -101,12 +103,14 @@ class Catalog:
                         except OSError:continue
                         if not st.st_size:continue
                         rel=f.relative_to(folder)
-                        records.append((rel,st,parse(rel)))
+                        records.append((rel,st,grouped(rel,parse)))
                 with self.lock,self.db:
                     self.db.execute('update episodes set present=0 where root=?',(root['id'],))
+                    overrides={r[0].casefold():tuple(r)[1:] for r in self.db.execute('select rel,series,season,ep from allocations where root=?',(root['id'],))}
                     for rel,st,(title,year,s,e,sub) in records:
                         self.db.execute('insert or ignore into shows(title,year) values(?,?)',(title,year))
                         sid=self.db.execute('select id from shows where title=? and year=?',(title,year)).fetchone()[0]
+                        sid,s,e=overrides.get(str(rel).casefold(),(sid,s,e))
                         self.db.execute("""insert into episodes(root,rel,series,season,ep,size,mtime,added)
                         values(?,?,?,?,?,?,?,?) on conflict(root,rel) do update set
                         size=excluded.size,mtime=excluded.mtime,present=1,ep=excluded.ep,season=excluded.season,series=excluded.series""",
@@ -180,4 +184,5 @@ class Catalog:
             if not exe.is_file() or exe.suffix.lower()!='.exe':raise ValueError('请在设置中选择本地播放器')
             subprocess.Popen([str(exe),str(path)],cwd=exe.parent)
             self.db.execute('update episodes set played=? where id=?',(time.time(),index))
+
 

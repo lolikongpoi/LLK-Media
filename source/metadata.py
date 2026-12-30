@@ -4,6 +4,7 @@ from urllib.request import Request,urlopen
 from urllib.parse import urlsplit
 from difflib import SequenceMatcher
 from backdrops import extract
+from matching import translated
 
 UA='LLK-INDUSTRY/LLK-Media/1.1 (Windows local library; personal use)'
 GENRES=set('科幻 战斗 爱情 日常 校园 青春 治愈 奇幻 悬疑 恐怖 运动 热血 搞笑 喜剧 剧情 冒险 萌系 穿越 异世界 魔法 机战 推理 轻小说改 漫画改 游戏改 音乐 原创 恋爱 生活 美食 历史 百合 魔幻 竞技 动作 友情 旅行 职场'.split())
@@ -56,6 +57,10 @@ def find(title,season,year):
     if season>1 and q==clean:target=[]
     target.extend(norm(q+s) for s in [suffix,'第%d季'%season,'第%d期'%season,'Season %d'%season])
     if season==1 and ' ' in q:target.extend(norm(p) for p in q.split() if len(p)>=5)
+    aliases=translated(clean)
+    if aliases:
+        keys=aliases+keys
+        if season==1:target.extend(norm(t) for t in aliases)
     ranks={}
     for key in dict.fromkeys(keys):
         if len(key)<2:continue
@@ -110,8 +115,9 @@ class Metadata:
             self.lib.db.execute('insert or replace into metadata values(?,?,?,?,?,?)',
                 (s,n,json.dumps(data),int(time.time())+retry,error,json.dumps(choices or [])))
 
-    def store(self,s,n,x,raw=None):
+    def store(self,s,n,x,raw=None,locked=False):
         meta=details(x)
+        meta["locked"]=locked
         key=f"{s}-bgm-{meta['id']}.jpg"
         dest=self.lib.home/'art'/key
         if raw is None:
@@ -132,10 +138,11 @@ class Metadata:
                 show['seasons']={}
                 for n in sorted({e['season'] for e in show['eps']}):
                     data,_,err,hints=self.read(show['id'],n)
-                    show['seasons'][n]=dict(data,error=err,choices=hints)
+                    if n:show['seasons'][n]=dict(data,error=err,choices=hints)
+                if not show['seasons']:show['seasons'][0]={}
                 show['meta']=show['seasons'].get(1) or next(iter(show['seasons'].values()))
                 show['localTitle']=show['title']
-                if '[' in show['title'] or '【' in show['title']:
+                if show['meta'].get('id') or '[' in show['title'] or '【' in show['title']:
                     show['title']=show['meta'].get('name') or clean_title(show['title'])
                 show['poster']=show['meta'].get('poster') or show.get('poster')
             v['sync']=dict(enabled=lib.pref('online','1')=='1',active=self.active,waiting=len(self.queue),last=self.last)
@@ -154,9 +161,11 @@ class Metadata:
             for k,i in sorted(groups.items(), key=lambda x: not bool(re.search('[一-龥]',clean_title(x[1]['title'])))):
                 data,retry,err,_=self.read(*k)
                 if not force and retry>time.time() and (not data.get('poster') or (lib.home/data['poster'].split('?')[0].lstrip('/')).is_file()):continue
-                if s:self.queue[:]=[t for t in self.queue if t[:2]!=k]
+                if s and subject:self.queue[:]=[t for t in self.queue if t[:2]!=k]
                 elif any(t[:2]==k for t in self.queue):continue
-                job=(*k,subject or data.get('id',0),dict(i),force)
+                current=data.get('id',0)
+                if s and not subject and any(t[:2]==k and t[3].get('_pin') for t in self.queue):continue
+                job=(*k,subject or current,dict(i,_pin=bool(subject)),force)
                 if s and force:self.queue.insert(0,job)
                 else:self.queue.append(job)
             if not self.running and self.queue:
@@ -174,6 +183,7 @@ class Metadata:
                 s,n,bid,item,force=self.queue.pop(0)
                 self.active=clean_title(item['title'])
                 old,_,_,_=self.read(s,n)
+                if not item.get('_pin') and old.get('locked'):bid=old['id']
                 if not force and lib.pref('online','1')!='1':continue
             try:
                 art=lib.home/'art'/f'{s}-fanart.jpg'
@@ -189,7 +199,7 @@ class Metadata:
                 self.closed.wait(.45)
                 x=json.loads(download('https://api.bgm.tv/v0/subjects/'+str(bid)))
                 if x.get('id')!=bid or x.get('type')!=2:raise ValueError('条目不匹配')
-                self.store(s,n,x)
+                self.store(s,n,x,locked=item.get('_pin') or old.get('locked',False))
                 self.last='已更新 · '+self.active
             except Exception:
                 self.save(s,n,old,'更新失败，已保留原资料。请检查网络或条目 ID。')
