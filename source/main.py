@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.request import build_opener,ProxyHandler
 from catalog import Catalog
 from metadata import Metadata
+from ratings import Ratings
 from bridge import import_covers
 
 ASSETS=Path(__file__).resolve().parent/'web'
@@ -71,9 +72,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.headers.get('Host')!=HOST:return self.send_error(403)
-        if self.path=='/health':return self.send({'app':'LLK Media','version':'1.1.0'})
+        if self.path=='/health':return self.send({'app':'LLK Media','version':'1.2.0'})
         if self.path=='/library':
-            return self.send(dict(meta.view(),token=TOKEN))
+            return self.send(dict(ratings.attach(meta.view()),token=TOKEN))
         static={'/':('index.html','text/html; charset=utf-8'),'/ui.css':('ui.css','text/css'),
                 '/ui.js':('ui.js','text/javascript; charset=utf-8'),'/logo.svg':('logo.svg','image/svg+xml')}
         if self.path in static:
@@ -94,11 +95,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             length=int(self.headers.get('Content-Length','0'))
-            if not 0<length<2048:return self.send_error(400)
+            if not 0<length<8192:return self.send_error(400)
             req=json.loads(self.rfile.read(length))
             op=req['op']
             index=int(req.get('id',0))
-            if op=='scan':
+            if op in ('scores','review','unrate','hide_scores'):
+                ratings.action(op,index,req.get('value'))
+            elif op=='scan':
                 lib.scan()
                 meta.request()
             elif op=='online':
@@ -139,7 +142,7 @@ def background():
         stopping.wait(180)
 
 def main():
-    global lib,meta
+    global lib,meta,ratings
     try:server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
     except OSError:
         with build_opener(ProxyHandler({})).open(URL+'/health',timeout=3) as r:
@@ -148,6 +151,8 @@ def main():
         return
     lib=Catalog(HOME)
     meta=Metadata(lib)
+    ratings=Ratings(lib,meta.closed)
+    if not TEST:threading.Thread(target=ratings.run,daemon=True).start()
     threading.Thread(target=server.serve_forever,daemon=True).start()
     threading.Thread(target=background,daemon=True).start()
     launch()
@@ -160,7 +165,7 @@ def main():
     server.shutdown()
     server.server_close()
     with lib.lock:
-        if not meta.running and not lib.scanning:lib.db.close()
+        if not meta.running and not lib.scanning and not ratings.active:lib.db.close()
 
 if __name__=='__main__':
     try:main()

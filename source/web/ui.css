@@ -114,3 +114,35 @@ h1,h2,h3,p{margin:0}h2{font-size:20px;letter-spacing:.3px}.gap{flex:1}
 @media(max-width:850px){.profile{flex-wrap:wrap}.tools{width:100%;flex-direction:row;flex-wrap:wrap}.summary{max-width:70%}.hero .meta{max-width:80%}.profile img{width:66px;height:99px}}
 @media(max-width:650px){.hero .meta,.summary{max-width:100%}.meta{font-size:12px}.hero:after{background:linear-gradient(90deg,#13141bc9,transparent),linear-gradient(0deg,#10121bec,transparent)}.hero{min-height:318px}.profile{padding:13px;gap:10px}.tools .pill{padding:0 8px}.profile img{display:none}.summary{font-size:13px}.grade small{display:none}.genres{flex-wrap:wrap}.genres span:nth-child(4){display:none}.hero .actions{margin-top:13px}.hero h1{margin-top:25px}}
 
+
+.scoreBoard{border:1px solid var(--line);background:var(--panel);padding:15px 18px;border-radius:15px;margin-top:14px}
+.scoreStrip{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}
+.myGrade,.sourceGrade{display:flex;flex-direction:column;gap:5px;border-radius:10px;padding:12px 15px;background:#20232c;color:#edeef3;text-align:left;text-decoration:none;transition:background .15s}
+.myGrade{background:#342c1d;color:#ffc358;border:1px solid #71522a}
+.myGrade:hover{background:#493a21}a.sourceGrade:hover{background:#2b303d}
+.scoreStrip strong{font-size:23px;font-weight:650;font-variant-numeric:tabular-nums}
+.scoreStrip span{font-size:13px;font-weight:600}
+.scoreStrip small,.scoreFoot small,.review small,.scoreLabel{font-size:12px;color:#a3a7b5;font-weight:400}
+.myGrade small{color:#d3b987}.bg span{color:#ffa6bf}.ani span{color:#74c6ff}.mal span{color:#9cafef}.dou span{color:#73d59e}
+.scoreFoot,.myParts{display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-size:13px;margin-top:12px;color:#b2b6c3}
+.scoreFoot small{margin-right:auto}.scoreFoot button:hover{color:#ffbe4f}.myParts span b{color:#ffc358;margin-left:7px}.myNote{margin-top:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.mineBadge{font-size:12px;position:absolute;top:8px;left:8px;background:#ffbf47;color:#1d160c;padding:3px 7px;border-radius:6px;font-weight:700}
+.panel.review{width:530px;max-height:92vh}
+.review .reviewTop,.dimension,.manualRow,.reviewActions{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.reviewTop{margin:18px 0 14px;padding:14px;background:#262730;border-radius:12px}
+.reviewTop>div{display:grid;gap:4px}.reviewTop>div:last-child{text-align:right;flex-shrink:0}.reviewTop h3{font-size:16px;overflow-wrap:anywhere}
+.total{font-size:28px;color:#ffc358;line-height:1.1}
+.review .dimension{display:grid;grid-template-columns:94px minmax(40px,1fr) 34px 20px;min-height:44px;font-size:14px}
+.dimension b{text-align:right;color:#ffbf4d}.dimension button{color:#a0a2af;font-size:18px}
+.scale{appearance:none;width:100%;height:6px;border-radius:5px;background:linear-gradient(to right,#ffbd41 var(--percent),#40424e var(--percent));cursor:pointer;margin:0;padding:0;border:none}
+.scale::-webkit-slider-thumb{appearance:none;background:#ffbd41;width:16px;height:16px;border-radius:50%;box-shadow:0 1px 6px #0006}
+.scale.blank::-webkit-slider-thumb{background:#767883}
+.manualRow{margin:15px 0;padding-top:15px;border-top:1px solid var(--line)}
+.myText,.manual{background:#242630;border:1px solid #424552;color:#eee;font:inherit;font-size:14px;border-radius:9px;padding:10px}
+.myText{width:100%;resize:vertical}.reviewActions{margin-top:15px}.reviewActions .primary{margin:0}.erase{font-size:13px;color:#ff9c9c}
+.histHead{font-size:14px;margin:20px 0 10px}
+.panel .bars{display:grid;grid-template-columns:repeat(10,1fr);gap:4px}
+.bars .slot{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:12px;color:#b1b5bf}
+.slot .bar{width:75%;background:#f1b546;border-radius:4px 4px 0 0}.bars+.histHead+.bars .bar{background:#61b6f2}
+.scoreLabel{display:block;margin-top:13px}
+@media(max-width:650px){.scoreBoard{padding:10px}.scoreStrip{grid-template-columns:repeat(2,1fr)}.myGrade:first-child{grid-column:1/-1}.review .dimension{gap:6px;grid-template-columns:84px auto 28px 18px;font-size:13px}.panel.review{padding:14px}.reviewActions .pill{padding:8px}.scoreFoot{gap:10px}.myParts{gap:8px}}

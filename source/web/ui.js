@@ -61,7 +61,7 @@ async function doIt(op,id=0,value=false,message=''){
   const ans=await r.json();if(!r.ok)return toast(ans.error||'操作未完成');
   if(op==='covers')toast('已补齐 '+ans.count+' 张海报');
   if(!ans.cancel&&message)toast(message);
-  await update(true);
+  await update(true);return true;
  }catch{toast('无法连接 LLK Media，请重新启动本地程序')}
  finally{loading=false;$('#scan')?.classList.remove('busy')}
 }
@@ -88,7 +88,9 @@ function poster(s){
  const unseen=s.eps.length-watched(s);
  const tag=el('span',unseen?'flag':'flag done',unseen?String(unseen):icon('check'));tag.title=unseen?unseen+' 集待看':'已看完';
  const cover=el('div','poster',s.poster?image(s.poster,s.title):el('div','initial',s.title.slice(0,2)),tag);
- if(s.meta.score){const badge=el('span','rating',icon('star',true),s.meta.score.toFixed(1));badge.title='Bangumi 评分';cover.append(badge)}
+ if(s.meta.score&&!db.ratingSync.hide){const badge=el('span','rating',icon('star',true),s.meta.score.toFixed(1));badge.title='Bangumi 评分';cover.append(badge)}
+ const best=bestRated(s);
+ if(best)cover.append(el('span','mineBadge','我评 '+best.total.toFixed(1)));
  if(unseen&&watched(s)){const l=el('div','line');l.style.width=watched(s)/s.eps.length*100+'%';cover.append(l)}
  const seasons=[...new Set(s.eps.map(e=>e.season))];
  return btn('tile',s.title,()=>route('series/'+s.id),cover,el('span','title',s.title),
@@ -114,7 +116,7 @@ function hero(s,detail=false){
  if(!s.fanart&&s.poster){const pic=image(s.poster,s.title);pic.className='cover';box.append(pic)}
  const eps=s.eps,meta=el('div','meta');
  const season=[...new Set(eps.map(e=>e.season))];
- if(m.score)meta.append(el('strong','grade',icon('star',true),m.score.toFixed(1),el('small','', 'Bangumi')));
+ if(m.score&&!db.ratingSync.hide)meta.append(el('strong','grade',icon('star',true),m.score.toFixed(1),el('small','', 'Bangumi')));
  for(let part of [year,season.length===1?'本地第 '+season[0]+' 季':season.length+' 季','本地 '+eps.length+' 集',watched(s)===eps.length?'已看完':(eps.length-watched(s))+' 集待看'].filter(Boolean)){
   if(meta.children.length)meta.append(el('i'));meta.append(el('span','',part))
  }
@@ -154,7 +156,7 @@ function detail(s){
  const seasons=[...new Set(s.eps.map(e=>e.season))];
  if(!seasons.includes(selected))selected=seasons.includes(1)?1:seasons[0];
  const group=s.eps.filter(e=>e.season===selected),done=group.every(e=>e.watched);
- view.append(hero(s,true),profile(s,s.seasons[selected]));
+ view.append(hero(s,true),profile(s,s.seasons[selected]),ratingBoard(s,s.seasons[selected]));
  const buttons=el('div','filters',...seasons.map(n=>btn(n===selected?'active':'','第 '+n+' 季',()=>{selected=n;render()},'第 '+n+' 季')));
  const action=done?'本季恢复待看':'本季标为看完';
  buttons.append(el('div','gap'),btn('',action,()=>confirmBox(action,'将更新第 '+selected+' 季的 '+group.length+' 条本地观看标记。',()=>doIt('season',s.id,{season:selected,seen:!done})),action));
@@ -165,13 +167,17 @@ function library(){
  if(page==='heart')entries=entries.filter(s=>s.liked);
  if(query)entries=entries.filter(s=>s.title.toLowerCase().includes(query)||s.localTitle?.toLowerCase().includes(query)||Object.values(s.seasons).some(m=>[m.name,m.original,m.director,m.studio,...(m.genres||[])].some(x=>x?.toLowerCase().includes(query)))||s.eps.some(e=>e.name.toLowerCase().includes(query)));
  const filters=el('div','filters');
- for(let name of ['全部','未开始','观看中','已看完'])filters.append(btn(filter===name?'active':'',name,()=>{filter=name;render()},name));
+ for(let name of ['全部','未开始','观看中','已看完','已评分','未评分'])filters.append(btn(filter===name?'active':'',name,()=>{filter=name;render()},name));
  const select=el('select');select.setAttribute('aria-label','排序');
- for(let t of ['默认排序','最近添加','名称排序','待看数量','Bangumi 评分'])select.add(new Option(t,t,false,sort===t));
+ for(let t of ['默认排序','最近添加','名称排序','待看数量','我的评分',...axes,...(db.ratingSync.hide?[]:['Bangumi 评分','AniList 评分','MAL 评分','豆瓣评分'])])select.add(new Option(t,t,false,sort===t));
  select.onchange=()=>{sort=select.value;render()};filters.append(el('div','gap'),select);
- if(filter!=='全部')entries=entries.filter(s=>(!watched(s)?'未开始':watched(s)===s.eps.length?'已看完':'观看中')===filter);
+ if(['已评分','未评分'].includes(filter))entries=entries.filter(s=>!!bestRated(s)===(filter==='已评分'));
+ else if(filter!=='全部')entries=entries.filter(s=>(!watched(s)?'未开始':watched(s)===s.eps.length?'已看完':'观看中')===filter);
  if(sort==='最近添加')entries.sort((a,b)=>latest(b)-latest(a));
- if(sort==='Bangumi 评分')entries.sort((a,b)=>(b.meta.score||0)-(a.meta.score||0));
+ if(sort==='我的评分'||axes.includes(sort))entries.sort((a,b)=>ratingKey(b,sort)-ratingKey(a,sort));
+ const key={'AniList 评分':'ani','MAL 评分':'mal','豆瓣评分':'douban'}[sort];
+ if(key&&!db.ratingSync.hide)entries.sort((a,b)=>(b.meta.extra[key]||0)-(a.meta.extra[key]||0));
+ if(!db.ratingSync.hide&&sort==='Bangumi 评分')entries.sort((a,b)=>(b.meta.score||0)-(a.meta.score||0));
  if(sort==='名称排序')entries.sort((a,b)=>a.title.localeCompare(b.title,'zh-CN'));
  if(sort==='待看数量')entries.sort((a,b)=>b.eps.length-watched(b)-a.eps.length+watched(a));
  view.append(filters,entries.length?el('div','wall',...entries.map(poster)):el('div','note','当前筛选下没有番剧'));
@@ -213,7 +219,7 @@ function profile(s,m){
  const body=el('div','facts');
  if(m.id){
   body.append(el('h3','',m.name),el('div','original',m.original));
-  const fields=[['首播',m.date],['形式',m.platform],['正篇',m.total?m.total+' 话':''],['导演',m.director],['动画制作',m.studio],['评分',m.score?m.score.toFixed(1)+' / 10 · '+m.votes.toLocaleString()+' 人':'暂无评分']];
+  const fields=[['首播',m.date],['形式',m.platform],['正篇',m.total?m.total+' 话':''],['导演',m.director],['动画制作',m.studio],['评分',null]];
   const grid=el('div','factrow');
   for(const [k,v] of fields)if(v)grid.append(el('span','',el('small','',k),v));
   body.append(grid,el('div','credits',sourceLink(m),'更新于 '+stampTime(m.updated)));
@@ -225,6 +231,128 @@ function profile(s,m){
  if(m.poster||s.poster)card.append(image(m.poster||s.poster,m.name||s.title));
  card.append(body,controls);return card;
 }
+const axes=['剧情逻辑','世界观与设定','人物塑造','作画与演出','娱乐性'];
+function bestRated(s){return Object.values(s.seasons).map(m=>m.personal).filter(Boolean).sort((a,b)=>b.total-a.total)[0]}
+function ratingKey(s,k){
+ const i=axes.indexOf(k);
+ return Math.max(0,...Object.values(s.seasons).map(m=>(i<0?m.personal?.total:m.personal?.parts[i])||0))
+}
+function scoreSettings(){
+ const r=db.ratingSync;
+ return el('div','pref',el('h2','','评分偏好'),el('p','',all.filter(bestRated).length+' 部已评分 · 分季保存到本机。海报和个人排序显示各季中最高分。'),
+ el('p','',r.active?'更新评分中 · '+r.active+' · 等待 '+r.waiting+' 项':'评分缓存保存在本机。自动更新跟随下方自动刮削开关。'),
+ el('p','','使用日文原名查询 AniList，按对应编号读取 MyAnimeList。豆瓣可填入编号或手录分数。隐藏社区分只改变显示。'),
+ pill(r.hide?'显示社区评分':'隐藏社区评分',()=>{sort='默认排序';doIt('hide_scores',0,!r.hide)}))
+}
+function ratingBoard(s,m){
+ const x=m.extra,p=m.personal,box=el('section','scoreBoard'),n=selected;
+ const mine=btn('myGrade','我的评分',()=>editRating(s,m,n),
+  el('span','','我的评分 · 第 '+n+' 季'),el('strong','',p?p.total.toFixed(1):'＋ 评分'),el('small','',p?(p.manual?'手动综合分':'已评项均分')+' · 编辑':'五个维度'));
+ const strip=el('div','scoreStrip',mine);
+ if(!db.ratingSync.hide){
+  function tile(name,value,max,count,url,cls){
+   const t=el(url?'a':'div','sourceGrade '+cls,el('span','',name+(url?' ↗':'')),
+    el('strong','',value||'—',el('small','',' / '+max)),
+    el('small','',count?count.toLocaleString()+' 人评分':value?'暂无人数':'暂无数据'));
+   if(url){t.href=url;t.target='_blank';t.rel='noopener noreferrer'}
+   strip.append(t)
+  }
+  tile('Bangumi',m.score?m.score.toFixed(1):null,10,m.votes,m.id&&'https://bgm.tv/subject/'+m.id,'bg');
+  tile('AniList',x.ani,100,x.bins?.reduce((a,b)=>a+b,0),x.aid&&'https://anilist.co/anime/'+x.aid,'ani');
+  tile('MyAnimeList',x.mal?.toFixed(2),10,x.malVotes,x.mid&&'https://myanimelist.net/anime/'+x.mid,'mal');
+  tile(x.doubanManual?'豆瓣 · 手录':'豆瓣',x.douban?.toFixed(1),10,x.doubanVotes,x.did&&'https://movie.douban.com/subject/'+x.did,'dou');
+ }
+ box.append(strip);
+ if(p){
+  const parts=el('div','myParts');
+  axes.forEach((a,i)=>parts.append(el('span','',a,el('b','',p.parts[i]??'—'))));
+  box.append(parts);if(p.note)box.append(el('div','myNote',p.note))
+ }
+ if(!db.ratingSync.hide&&m.id){
+  const foot=el('div','scoreFoot',el('small','',x.updated?'上次查询 '+stampTime(x.updated):'等待查询其他来源'));
+  if(x.bgBins||x.bins)foot.append(btn('','评分分布',()=>histogram(m),'评分分布'));
+  foot.append(btn('','管理来源',()=>manageScores(s,m,n),'管理来源'));
+  box.append(foot)
+ }
+ return box
+}
+function histogram(m){
+ const d=panel('评分分布'),x=m.extra;
+ for(const [name,values] of [['Bangumi',x.bgBins],['AniList',x.bins]]){
+  if(!values)continue;
+  const sum=values.reduce((a,b)=>a+b,0);
+  d.append(el('h3','histHead',name+' · '+sum.toLocaleString()+' 票'));
+  const bars=el('div','bars');
+  values.forEach((v,i)=>{
+   const bar=el('div','bar');bar.style.height=80*v/Math.max(...values,1)+'px';
+   const slot=el('div','slot',el('small','',Math.round(v*100/(sum||1))+'%'),bar,el('span','',String((i+1)*(name==='AniList'?10:1))));
+   slot.title=v.toLocaleString()+' 票';bars.append(slot)
+  });
+  d.append(bars)
+ }
+ d.append(el('p','','纵向为站内投票占比，横向为原站分档。悬停可看票数。'))
+}
+function manageScores(s,m,n){
+ const x=m.extra,d=panel('管理评分来源');
+ d.append(el('p','',m.name+' · Bangumi #'+m.id+'。同一条目的本地副本共用来源。'));
+ if(x.error)d.append(el('p','error',x.error+'。已保留上次可用数据。'));
+ const fields=[];
+ for(const [label,k,help] of [['AniList','fixed',x.aid?'当前 #'+x.aid+' · '+x.native:'按原名与年份自动匹配'],['豆瓣','did',x.doubanName||'填入电影条目编号后读取公开评分']]){
+  const field=el('input','idInput');field.placeholder=label+' 数字 ID';field.value=x[k]||'';field.inputMode='numeric';
+  field.setAttribute('aria-label',label);field.oninput=()=>field.setCustomValidity('');
+  d.append(el('label','scoreLabel',label+' · '+help,field));fields.push(field)
+ }
+ const manual=el('input','idInput');manual.type='number';manual.min=1;manual.max=10;manual.step=.1;manual.placeholder='可选，1–10 分，精确到 0.1';manual.value=x.doubanManual||'';
+ d.append(el('label','scoreLabel','手录豆瓣评分（优先于自动查询）',manual));
+ d.append(el('p','','AniList 留空恢复自动匹配，MAL 跟随关联。豆瓣编号和手录分均留空可解除关联。'),
+
+ pill('保存并刷新',()=>{
+  for(const f of fields)if(f.value&&!/^[1-9]\d{0,8}$/.test(f.value)){f.setCustomValidity('请输入数字编号');f.reportValidity();return}
+  if(!manual.reportValidity())return;
+  d.close();doIt('scores',s.id,{season:n,bid:m.id,fixed:+fields[0].value,did:+fields[1].value,doubanManual:+manual.value||null},'已加入评分更新队列')
+ },true))
+}
+function editRating(s,m,n){
+ const d=panel('我的评分'),p=m.personal,parts=p?[...p.parts]:Array(5).fill(null);
+ d.classList.add('review');
+ const score=el('strong','total'),mode=el('small','');
+ d.append(el('div','reviewTop',el('div','',el('h3','',m.name||s.title),el('small','','本地第 '+n+' 季 · 仅存本机')),el('div','',score,mode)));
+ const manual=el('select','manual');
+ manual.setAttribute('aria-label','综合分');manual.add(new Option('自动 · 已评项等权平均',''));
+ for(let x=10;x>=1;x-=.5)manual.add(new Option('手动 · '+x.toFixed(1)+' 分',x));
+ manual.value=p?.manual||'';
+ const note=el('textarea','myText');note.rows=2;note.maxLength=240;note.placeholder='短评（选填） · 哪一点让你记住了这部作品？';note.value=p?.note||'';
+ const msg=el('span','error');
+ function calc(){
+  const used=parts.filter(v=>v!=null),total=+manual.value||(used.length?Math.round(10*used.reduce((a,b)=>a+b,0)/used.length)/10:0);
+  score.textContent=total?total.toFixed(1):'—';mode.textContent=manual.value?'手动综合分':'已评 '+used.length+' / 5';msg.textContent='';
+  return total
+ }
+ manual.onchange=calc;
+ axes.forEach((label,i)=>{
+  const control=el('input','scale');control.type='range';control.min=1;control.max=10;control.step=.5;control.value=parts[i]??5.5;control.setAttribute('aria-label',label);
+  const number=el('b',''),reset=btn('','清除'+label,()=>{parts[i]=null;draw()},'×');
+  function draw(){
+   const v=parts[i];number.textContent=v==null?'—':v.toFixed(1);
+   control.style.setProperty('--percent',v==null?'0%':((v-1)*100/9)+'%');control.classList.toggle('blank',v==null);calc()
+  }
+  control.oninput=control.onclick=()=>{parts[i]=Number(control.value);draw()};
+  d.append(el('div','dimension',el('span','',label),control,number,reset));draw()
+ });
+ d.append(el('label','manualRow','综合分',manual),note,msg);
+ const actions=el('div','reviewActions');
+ if(p)actions.append(btn('erase','删除评分',e=>{
+  if(e.currentTarget.textContent==='确认删除'){d.close();doIt('unrate',s.id,{season:n},'已删除本季评分')}
+  else e.currentTarget.textContent='确认删除'
+ },'删除评分'));
+ actions.append(el('div','gap'),pill('取消',()=>d.close()),pill('保存评分',async()=>{
+  if(!calc()){msg.textContent='请至少评一项，或手动设置综合分';return}
+  if(loading)return;
+  const ok=await doIt('review',s.id,{season:n,parts,manual:+manual.value||null,note:note.value},'评分已保存');
+  if(ok)d.close();else msg.textContent='保存失败，请重试'
+ },true));d.append(actions)
+}
+
 function syncPanel(){
  const c=db.sync;
  const count=all.filter(s=>s.meta.id).length;
@@ -237,8 +365,8 @@ function settings(){
  const folders=el('div','pref',el('h2','','媒体目录'),el('p','','每 3 分钟自动扫描。仅索引本地视频，不会移动、改名或删除文件。'));
  for(const f of db.roots)folders.append(el('div','row',el('span','',f.path),pill('移除',()=>confirmBox('移除这个目录？','将清除该目录在 LLK Media 内的索引及观看标记。磁盘上的视频保持不变。',()=>doIt('remove',f.id)))));
  folders.append(el('div','actions',pill('添加文件夹',()=>doIt('folder'),true,'folder'),pill('立即扫描',scan,false,'scan')),el('p','',db.scanned?'上次扫描 '+stampTime(db.scanned):'等待扫描'));
- view.append(syncPanel(),folders,el('div','pref',el('h2','','海报来源'),el('p','','自动读取番剧文件夹中的 poster.jpg 和 fanart.jpg。也可从本机旧播放页按番名和季数补齐缺图，仅导入图片，不同步观看记录。'),pill('从旧播放页补齐海报',()=>doIt('covers'))),el('div','pref',el('h2','','本地播放器'),el('p','',db.player),pill('选择播放器',()=>doIt('player'))),
- el('div','pref',el('h2','','LLK Media  1.1.0'),el('p','','LLK INDUSTRY committee · 仅限本机。观看标记单独保存，播放记录表示最近打开的剧集，不记录播放秒数。关闭窗口后服务仍在后台运行。'),
+ view.append(scoreSettings(),syncPanel(),folders,el('div','pref',el('h2','','海报来源'),el('p','','自动读取番剧文件夹中的 poster.jpg 和 fanart.jpg。也可从本机旧播放页按番名和季数补齐缺图，仅导入图片，不同步观看记录。'),pill('从旧播放页补齐海报',()=>doIt('covers'))),el('div','pref',el('h2','','本地播放器'),el('p','',db.player),pill('选择播放器',()=>doIt('player'))),
+ el('div','pref',el('h2','','LLK Media  1.2.0'),el('p','','LLK INDUSTRY committee · 仅限本机。观看标记单独保存，播放记录表示最近打开的剧集，不记录播放秒数。关闭窗口后服务仍在后台运行。'),
  pill('退出服务',()=>confirmBox('退出 LLK Media？','仅停止本地媒体库，其他服务和正在播放的视频不受影响。',()=>doIt('stop')))));
 }
 function render(){if(!db)return;
@@ -265,9 +393,10 @@ $('.brand').onclick=()=>route('home');
 input.oninput=()=>{render();scrollTo(0,0)};
 window.onhashchange=()=>{input.value='';selected=-1;render();scrollTo(0,0)};
 window.onkeydown=e=>{if(e.key==='/'&&document.activeElement!==input&&!$('dialog[open]')){e.preventDefault();input.focus()}};
-setInterval(()=>{if(!document.hidden&&!loading&&$('#scan')&&(db?.sync.active||db?.sync.waiting))update().catch(()=>{})},5000);
+setInterval(()=>{if(!document.hidden&&!loading&&$('#scan')&&(db?.sync.active||db?.sync.waiting||db?.ratingSync.active||db?.ratingSync.waiting))update().catch(()=>{})},5000);
 update().catch(()=>view.textContent='加载失败，请重新启动 LLK Media');
 setInterval(()=>{if(!document.hidden&&!loading&&$('#scan'))update().catch(()=>{})},15000);
+
 
 
 
