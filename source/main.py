@@ -3,6 +3,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.request import build_opener,ProxyHandler
 from catalog import Catalog
+from metadata import Metadata
 from bridge import import_covers
 
 ASSETS=Path(__file__).resolve().parent/'web'
@@ -42,6 +43,7 @@ def pick(kind):
             if selected:
                 lib.add(Path(selected))
                 lib.scan()
+                meta.request()
         else:
             selected=filedialog.askopenfilename(parent=win,title='选择本机播放器',filetypes=[('播放器程序','*.exe')])
             if selected:
@@ -69,16 +71,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.headers.get('Host')!=HOST:return self.send_error(403)
-        if self.path=='/health':return self.send({'app':'LLK Media','version':'1.0.0'})
+        if self.path=='/health':return self.send({'app':'LLK Media','version':'1.1.0'})
         if self.path=='/library':
-            return self.send(dict(lib.view(),token=TOKEN))
+            return self.send(dict(meta.view(),token=TOKEN))
         static={'/':('index.html','text/html; charset=utf-8'),'/ui.css':('ui.css','text/css'),
                 '/ui.js':('ui.js','text/javascript; charset=utf-8'),'/logo.svg':('logo.svg','image/svg+xml')}
         if self.path in static:
             name,kind=static[self.path]
             return self.send((ASSETS/name).read_bytes(),kind)
-        if re.fullmatch(r'/art/\d+(-(poster|fanart))?\.jpg',self.path):
-            file=HOME/self.path[1:]
+        path=self.path.partition('?')[0]
+        if re.fullmatch(r'/art/\d+(-(poster|fanart|bgm-\d+))?\.jpg',path):
+            file=HOME/path[1:]
             if file.is_file() and file.resolve()==file:
                 raw=file.read_bytes()
                 mime='image/png' if raw.startswith(b'\x89PNG') else ('image/webp' if raw.startswith(b'RIFF') else 'image/jpeg')
@@ -95,7 +98,19 @@ class Handler(BaseHTTPRequestHandler):
             req=json.loads(self.rfile.read(length))
             op=req['op']
             index=int(req.get('id',0))
-            if op=='scan':lib.scan()
+            if op=='scan':
+                lib.scan()
+                meta.request()
+            elif op=='online':
+                with lib.lock,lib.db:lib.put('online',int(bool(req.get('value'))))
+                meta.request()
+            elif op=='sync':
+                value=req.get('value') or {}
+                n=int(value.get('season',0))
+                subject=int(value.get('subject',0))
+                if not (0<=subject<=999999999 and 0<=n<=9999) or (subject and not index):
+                    raise ValueError('无效条目')
+                meta.request(index,n,subject,True)
             elif op=='covers':return self.send({'count':import_covers(lib)})
             elif op=='remove':lib.remove(index)
             elif op in ['folder','player']:
@@ -116,12 +131,15 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:self.send({'error':'操作未完成，请检查文件、路径和程序权限'},code=500)
 
 def background():
-    while not stopping.wait(180):
-        try:lib.scan()
+    while not stopping.is_set():
+        try:
+            lib.scan()
+            meta.request()
         except Exception:lib.errors=['自动扫描失败，请检查媒体目录']
+        stopping.wait(180)
 
 def main():
-    global lib
+    global lib,meta
     try:server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
     except OSError:
         with build_opener(ProxyHandler({})).open(URL+'/health',timeout=3) as r:
@@ -129,7 +147,7 @@ def main():
         launch()
         return
     lib=Catalog(HOME)
-    lib.scan()
+    meta=Metadata(lib)
     threading.Thread(target=server.serve_forever,daemon=True).start()
     threading.Thread(target=background,daemon=True).start()
     launch()
@@ -138,9 +156,11 @@ def main():
         except queue.Empty:continue
         try:result.put(pick(kind))
         except Exception as exc:result.put(exc)
+    meta.closed.set()
     server.shutdown()
     server.server_close()
-    with lib.lock:lib.db.close()
+    with lib.lock:
+        if not meta.running and not lib.scanning:lib.db.close()
 
 if __name__=='__main__':
     try:main()

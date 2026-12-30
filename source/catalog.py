@@ -24,7 +24,9 @@ def parse(rel):
     return title,year[1] if year else '',season,ep,Path(*parts)
 
 def inside(root,file):
-    try:return file.resolve().is_relative_to(root) and file.resolve()==file and not file.is_symlink()
+    try:
+        resolved=file.resolve()
+        return resolved.is_relative_to(root) and resolved==file and not file.is_symlink()
     except (RuntimeError,OSError):return False
 
 class Catalog:
@@ -87,6 +89,7 @@ class Catalog:
                     errors.append('目录离线，保留上次索引 · '+str(folder))
                     continue
                 records=[]
+                artwork=set()
                 def onerror(e):
                     errors.append('部分目录无法访问 · '+str(folder))
                 for base,dirs,files in os.walk(folder,onerror=onerror):
@@ -108,6 +111,8 @@ class Catalog:
                         values(?,?,?,?,?,?,?,?) on conflict(root,rel) do update set
                         size=excluded.size,mtime=excluded.mtime,present=1,ep=excluded.ep,season=excluded.season,series=excluded.series""",
                         (root['id'],str(rel),sid,s,e,st.st_size,st.st_mtime,min(time.time(),st.st_ctime)))
+                        if sid in artwork:continue
+                        artwork.add(sid)
                         for tag in ('poster','fanart'):
                             dest=self.home/'art'/f'{sid}-{tag}.jpg'
                             if dest.exists():continue
@@ -139,17 +144,18 @@ class Catalog:
     def view(self):
         with self.lock:
             shows={}
+            files=set(os.listdir(self.home/'art'))
             for i in self.query():
                 sid=i['series']
                 if sid not in shows:
                     shows[sid]=dict(id=sid,title=i['title'],year=i['year'],liked=i['liked'],eps=[])
                     for kind in ('poster','fanart'):
                         a=f'{sid}-{kind}.jpg'
-                        if (self.home/'art'/a).is_file():shows[sid][kind]='/art/'+a
+                        if a in files:shows[sid][kind]='/art/'+a
                 e={k:i[k] for k in ('id','ep','season','watched','added','played','size')}
-                e.update(name=Path(i['rel']).name,ready=bool(self.file(i)))
+                e.update(name=Path(i['rel']).name,ready=time.time()-i['mtime']>30)
                 thumb=str(i['id'])+'.jpg'
-                if (self.home/'art'/thumb).is_file():e['thumb']='/art/'+thumb
+                if thumb in files:e['thumb']='/art/'+thumb
                 shows[sid]['eps'].append(e)
             return dict(shows=list(shows.values()),roots=self.roots(),scanned=int(self.pref('scanned',0)),
                 player=self.player,scanning=self.scanning,errors=self.errors)
