@@ -1,0 +1,150 @@
+import sys,os,time,json,secrets,re,threading,webbrowser,subprocess,queue,ctypes
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from urllib.request import build_opener,ProxyHandler
+from catalog import Catalog
+from bridge import import_covers
+
+ASSETS=Path(__file__).resolve().parent/'web'
+BASE=Path(sys.executable if getattr(sys,'frozen',False) else __file__).resolve().parent
+HOME=BASE/'local'
+PORT=17894
+TEST='--test' in sys.argv and not getattr(sys,'frozen',False)
+if TEST:
+    HOME=Path(sys.argv[sys.argv.index('--test')+1]).resolve()
+    PORT=17895
+HOST=f'127.0.0.1:{PORT}'
+URL='http://'+HOST
+TOKEN=secrets.token_urlsafe(24)
+stopping=threading.Event()
+dialogs=queue.Queue()
+
+def launch():
+    if '--silent' in sys.argv:return
+    for var,rel in [('ProgramFiles(x86)','Microsoft/Edge/Application/msedge.exe'),('ProgramFiles','Google/Chrome/Application/chrome.exe')]:
+        browser=Path(os.getenv(var,'C:/Program Files'))/rel
+        if browser.is_file():
+            try:
+                subprocess.Popen([str(browser),'--app='+URL+'/', '--window-size=1440,920'])
+                return
+            except OSError:pass
+    webbrowser.open(URL)
+
+def pick(kind):
+    import tkinter as tk
+    from tkinter import filedialog
+    win=tk.Tk()
+    win.withdraw()
+    win.attributes('-topmost',True)
+    try:
+        if kind=='folder':
+            selected=filedialog.askdirectory(parent=win,mustexist=True,title='选择媒体库目录')
+            if selected:
+                lib.add(Path(selected))
+                lib.scan()
+        else:
+            selected=filedialog.askopenfilename(parent=win,title='选择本机播放器',filetypes=[('播放器程序','*.exe')])
+            if selected:
+                exe=Path(selected).resolve(strict=True)
+                if exe.suffix.lower()!='.exe':raise ValueError('请选择播放器程序')
+                with lib.lock,lib.db:
+                    lib.put('player',exe)
+                    lib.player=str(exe)
+        return bool(selected)
+    finally:win.destroy()
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args):pass
+    def send(self,body,kind='application/json',code=200):
+        if isinstance(body,dict):body=json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header('Content-Type',kind)
+        self.send_header('Content-Length',str(len(body)))
+        self.send_header('Cache-Control','private, max-age=600' if kind.startswith('image/') else 'no-store')
+        self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Cross-Origin-Resource-Policy','same-origin')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.headers.get('Host')!=HOST:return self.send_error(403)
+        if self.path=='/health':return self.send({'app':'LLK Media','version':'1.0.0'})
+        if self.path=='/library':
+            return self.send(dict(lib.view(),token=TOKEN))
+        static={'/':('index.html','text/html; charset=utf-8'),'/ui.css':('ui.css','text/css'),
+                '/ui.js':('ui.js','text/javascript; charset=utf-8'),'/logo.svg':('logo.svg','image/svg+xml')}
+        if self.path in static:
+            name,kind=static[self.path]
+            return self.send((ASSETS/name).read_bytes(),kind)
+        if re.fullmatch(r'/art/\d+(-(poster|fanart))?\.jpg',self.path):
+            file=HOME/self.path[1:]
+            if file.is_file() and file.resolve()==file:
+                raw=file.read_bytes()
+                mime='image/png' if raw.startswith(b'\x89PNG') else ('image/webp' if raw.startswith(b'RIFF') else 'image/jpeg')
+                return self.send(raw,mime)
+        return self.send_error(404)
+
+    def do_POST(self):
+        if (self.headers.get('Host')!=HOST or self.headers.get('Origin')!=URL or
+            self.headers.get('X-LLK')!=TOKEN or self.path!='/action'):
+            return self.send_error(403)
+        try:
+            length=int(self.headers.get('Content-Length','0'))
+            if not 0<length<2048:return self.send_error(400)
+            req=json.loads(self.rfile.read(length))
+            op=req['op']
+            index=int(req.get('id',0))
+            if op=='scan':lib.scan()
+            elif op=='covers':return self.send({'count':import_covers(lib)})
+            elif op=='remove':lib.remove(index)
+            elif op in ['folder','player']:
+                if TEST:return self.send_error(403)
+                result=queue.Queue()
+                dialogs.put((op,result))
+                value=result.get(timeout=600)
+                if isinstance(value,Exception):raise value
+                if not value:return self.send({'cancel':True})
+            elif op=='stop':
+                self.send({'ok':True})
+                stopping.set()
+                return
+            elif TEST and op=='play':return self.send_error(403)
+            else:lib.action(op,index,req.get('value',False))
+            self.send({'ok':True})
+        except ValueError as exc:self.send({'error':str(exc)},code=400)
+        except Exception:self.send({'error':'操作未完成，请检查文件、路径和程序权限'},code=500)
+
+def background():
+    while not stopping.wait(180):
+        try:lib.scan()
+        except Exception:lib.errors=['自动扫描失败，请检查媒体目录']
+
+def main():
+    global lib
+    try:server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
+    except OSError:
+        with build_opener(ProxyHandler({})).open(URL+'/health',timeout=3) as r:
+            if json.load(r).get('app')!='LLK Media':raise RuntimeError('端口被其他应用占用')
+        launch()
+        return
+    lib=Catalog(HOME)
+    lib.scan()
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    threading.Thread(target=background,daemon=True).start()
+    launch()
+    while not stopping.is_set():
+        try:kind,result=dialogs.get(timeout=.35)
+        except queue.Empty:continue
+        try:result.put(pick(kind))
+        except Exception as exc:result.put(exc)
+    server.shutdown()
+    server.server_close()
+    with lib.lock:lib.db.close()
+
+if __name__=='__main__':
+    try:main()
+    except Exception as exc:
+        if '--silent' in sys.argv:raise
+        ctypes.windll.user32.MessageBoxW(None,'启动失败，请检查本地目录权限和端口。\n'+str(exc),'LLK Media',16)
+

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LLK Media</title><link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/ui.css"><script defer src="/ui.js"></script></head>
+<body><aside><a href="#home" class="brand"><img src="/logo.svg" alt="">LLK <span>Media</span></a>
+<nav></nav><div class="bottom"><div id="disk"></div><button id="prefs" data-route="settings"></button></div></aside>
+<main><header><button id="back" aria-label="返回"></button><h2 id="heading">首页</h2><div class="gap"></div>
+<label class="search"><span id="glass"></span><input placeholder="搜索番剧或文件名" type="search" aria-label="搜索番剧或文件名"><kbd>/</kbd></label>
+<button class="round" id="scan" title="重新扫描媒体库" aria-label="重新扫描媒体库"></button>
+<button class="round" id="settings" title="设置" aria-label="设置"></button>
+</header><div id="view" aria-live="polite">正在加载本地媒体库…</div></main>
+<dialog><h2></h2><p></p><div><button class="pill secondary">取消</button><button class="pill primary">确认</button></div></dialog>
+<div id="toast" role="status"></div></body></html>
