@@ -4,7 +4,8 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.request import build_opener,ProxyHandler
 from catalog import Catalog
 from metadata import Metadata
-import matching,shelves,thumbs
+import matching,shelves,thumbs,explorer
+from series import Smart
 from ratings import Ratings
 from bridge import import_covers
 
@@ -45,7 +46,7 @@ def pick(kind):
             if selected:
                 lib.add(Path(selected))
                 lib.scan()
-                meta.request()
+                smart.event.set();meta.request()
         else:
             selected=filedialog.askopenfilename(parent=win,title='选择本机播放器',filetypes=[('播放器程序','*.exe')])
             if selected:
@@ -73,13 +74,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.headers.get('Host')!=HOST:return self.send_error(403)
-        if self.path=='/health':return self.send({'app':'LLK Media','version':'1.4.0'})
+        if self.path=='/health':return self.send({'app':'LLK Media','version':'1.5.0'})
         if self.path=='/library':
             with lib.lock:
-                revision=str((lib.db.total_changes,lib.scanning,len(meta.queue),meta.active,len(ratings.jobs),ratings.active,lib.errors))
+                revision=str((lib.db.total_changes,lib.scanning,len(meta.queue),meta.active,len(ratings.jobs),ratings.active,lib.errors,smart.busy,smart.status))
                 if self.headers.get('X-LLK')==TOKEN and self.headers.get('X-Version')==str(hash(revision)):
                     return self.send({},code=200)
-                data=dict(ratings.attach(meta.view()),token=TOKEN,rev=str(hash(revision)),shelves=shelves.read(lib.db))
+                data=dict(ratings.attach(meta.view()),token=TOKEN,rev=str(hash(revision)),shelves=shelves.read(lib.db),smart=dict(smart.status,busy=smart.busy))
             return self.send(data)
         if re.fullmatch(r'/preview/[0-9]{1,9}',self.path):
             try:raw=matching.preview(int(self.path.split('/')[-1]))
@@ -116,10 +117,17 @@ class Handler(BaseHTTPRequestHandler):
             req=json.loads(self.rfile.read(length))
             op=req['op']
             index=int(req.get('id',0))
+            if op in ('reveal','openDir'):
+                if TEST:return self.send_error(403)
+                explorer.locate(lib,index,op=='openDir')
+                return self.send(dict(ok=True))
+            if op in ('autoSeries','analyse','joinSeries','skipSeries','resetSeries'):
+                made=smart.action(op,req.get('value'))
+                return self.send(dict(ok=True,count=len(made or [])))
             if op in ('shelf','unshelf'):
+                if op=='shelf' and not isinstance(req.get('value'),dict):raise ValueError('无效合集')
                 with lib.lock,lib.db:
-                    if op=='unshelf':lib.db.execute('delete from shelves where id=?',(index,))
-                    else:index=shelves.save(lib.db,index,req.get('value'))
+                    index=smart.manual(index,None if op=='unshelf' else req.get('value'))
                 return self.send(dict(ok=True,id=index))
             if op=='lookup':
                 try:return self.send({'rows':matching.search(str(req['value']))})
@@ -129,10 +137,10 @@ class Handler(BaseHTTPRequestHandler):
                 ratings.action(op,index,req.get('value'))
             elif op=='scan':
                 lib.scan()
-                meta.request()
+                smart.event.set();meta.request()
             elif op=='online':
                 with lib.lock,lib.db:lib.put('online',int(bool(req.get('value'))))
-                meta.request()
+                smart.event.set();meta.request()
             elif op=='sync':
                 value=req.get('value') or {}
                 n=int(value.get('season',0))
@@ -141,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('无效条目')
                 meta.request(index,n,subject,True)
             elif op=='covers':return self.send({'count':import_covers(lib)})
-            elif op=='remove':lib.remove(index)
+            elif op=='remove':lib.remove(index);smart.event.set()
             elif op in ['folder','player']:
                 if TEST:return self.send_error(403)
                 result=queue.Queue()
@@ -163,12 +171,12 @@ def background():
     while not stopping.is_set():
         try:
             lib.scan()
-            meta.request()
+            smart.event.set();meta.request()
         except Exception:lib.errors=['自动扫描失败，请检查媒体目录']
         stopping.wait(180)
 
 def main():
-    global lib,meta,ratings
+    global lib,meta,ratings,smart
     try:server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
     except OSError:
         with build_opener(ProxyHandler({})).open(URL+'/health',timeout=3) as r:
@@ -179,6 +187,11 @@ def main():
     shelves.init(lib.db)
     meta=Metadata(lib)
     ratings=Ratings(lib,meta.closed)
+    smart=Smart(lib,meta.closed)
+    meta.on_change=smart.event.set
+    with lib.lock,lib.db:smart.refresh()
+    threading.Thread(target=smart.run,daemon=True).start()
+    smart.event.set()
     if not TEST:threading.Thread(target=ratings.run,daemon=True).start()
     threading.Thread(target=server.serve_forever,daemon=True).start()
     threading.Thread(target=background,daemon=True).start()
@@ -189,10 +202,11 @@ def main():
         try:result.put(pick(kind))
         except Exception as exc:result.put(exc)
     meta.closed.set()
+    smart.event.set()
     server.shutdown()
     server.server_close()
     with lib.lock:
-        if not meta.running and not lib.scanning and not ratings.active:lib.db.close()
+        if not meta.running and not lib.scanning and not ratings.active and not smart.busy:lib.db.close()
 
 if __name__=='__main__':
     try:main()

@@ -5,8 +5,9 @@ from urllib.parse import urlsplit
 from difflib import SequenceMatcher
 from backdrops import extract
 from matching import translated
+from season_names import split_season,suffixes
 
-UA='LLK-INDUSTRY/LLK-Media/1.1 (Windows local library; personal use)'
+UA='LLK-INDUSTRY/LLK-Media/1.5 (Windows local library; personal use)'
 GENRES=set('科幻 战斗 爱情 日常 校园 青春 治愈 奇幻 悬疑 恐怖 运动 热血 搞笑 喜剧 剧情 冒险 萌系 穿越 异世界 魔法 机战 推理 轻小说改 漫画改 游戏改 音乐 原创 恋爱 生活 美食 历史 百合 魔幻 竞技 动作 友情 旅行 职场'.split())
 
 def download(url,body=None):
@@ -33,6 +34,7 @@ def clean_title(title):
     t=(parts or [text])[0].replace('_',' ')
     t=re.split(r'(?i)\s+(?:10-bit|1080p|720p|BDRip|WEBRip|HEVC|2160p)\b',t)[0]
     t=re.sub(r'（\d{4}年\d+月）$','',t)
+    if split_season(t)[1]:return t.strip()
     t=re.sub(r'(?<=[\u4e00-\u9fff])\s*[A-Z][a-z]{2,}.*$','',t)
     return t.strip() or title
 
@@ -40,25 +42,26 @@ EXTRA=re.compile(r'(?i)^(?:SPs?|extras?|bonus|menus?|NCOP|NCED|PV|previews|speci
 def find(title,season,year):
     title=clean_title(title)
     if EXTRA.match(title) or season==0:return 0,[]
-    if mat:=re.search(r'(?i)S(\d{1,2})$',title):
-        season=int(mat[1])
-        title=title[:mat.start()].strip()
 
     if title=='未分组':return 0,[]
     clean=re.sub(r'[\[【(（]?(?:规制解除版|无修版|无删减版|修正版|BD版|TV版)[\]】)）]?$','',title).strip()
-    cn='零一二三四五六七八九十'
-    suffix='第'+(cn[season] if 0<season<len(cn) else str(season))+'季'
-    q=re.sub(r'(?:第[一二三四五六七八九十\d]+[季期]|Season\s*\d+)$','',clean,flags=re.I).strip() or clean
+    q,number=split_season(clean)
+    if number:season=number
     keys=[clean]
     if q!=clean:keys.append(q)
     if len(q)>9:keys.append(q[:8])
     if ' ' in q:keys.append(q.split()[-1])
     target=[norm(clean)]
     if season>1 and q==clean:target=[]
-    target.extend(norm(q+s) for s in [suffix,'第%d季'%season,'第%d期'%season,'Season %d'%season])
+    target.extend(norm(q+s) for s in suffixes(season))
     if season==1 and ' ' in q:target.extend(norm(p) for p in q.split() if len(p)>=5)
     aliases=translated(clean)
+    if not aliases and q!=clean:
+        aliases=translated(q)
+        for name in aliases:
+            target.extend(norm(name+s) for s in suffixes(season))
     if aliases:
+        if number:target.extend(norm(t) for t in aliases if split_season(t)[1]==number)
         keys=aliases+keys
         if season==1:target.extend(norm(t) for t in aliases)
     ranks={}
@@ -115,6 +118,8 @@ class Metadata:
             self.lib.db.execute('insert or replace into metadata values(?,?,?,?,?,?)',
                 (s,n,json.dumps(data),int(time.time())+retry,error,json.dumps(choices or [])))
 
+        if data and data.get('id') and hasattr(self,'on_change'):self.on_change()
+
     def store(self,s,n,x,raw=None,locked=False):
         meta=details(x)
         meta["locked"]=locked
@@ -140,6 +145,10 @@ class Metadata:
                     data,_,err,hints=self.read(show['id'],n)
                     if n:show['seasons'][n]=dict(data,error=err,choices=hints)
                 if not show['seasons']:show['seasons'][0]={}
+                if len(show['seasons'])==1 and 1 in show['seasons']:
+                    m=show['seasons'][1]
+                    m['seasonHint']=(split_season(m.get('name',''))[1] or split_season(m.get('original',''))[1]
+                                     or (0 if m.get('id') else split_season(clean_title(show['title']))[1]))
                 show['meta']=show['seasons'].get(1) or next(iter(show['seasons'].values()))
                 show['localTitle']=show['title']
                 if show['meta'].get('id') or '[' in show['title'] or '【' in show['title']:
